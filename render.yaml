@@ -4,7 +4,7 @@ services:
     runtime: python
     region: oregon
     rootDir: .
-    buildCommand: pip install --require-hashes -r requirements.lock
+    buildCommand: pip install -r requirements.txt
     preDeployCommand: alembic upgrade head
     startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
