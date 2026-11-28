@@ -1,0 +1,49 @@
+services:
+  - type: web
+    name: excel-ai-assistant-api
+    runtime: python
+    region: oregon
+    rootDir: .
+    buildCommand: pip install --require-hashes -r requirements.lock
+    preDeployCommand: alembic upgrade head
+    startCommand: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    disk:
+      name: excel-ai-assistant-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: AUTH_MODE
+        value: accounts
+      - key: ALLOW_REMOTE_CLIENTS
+        value: "true"
+      - key: AUTO_MIGRATE
+        value: "false"
+      - key: STORAGE_ROOT
+        value: /var/data/storage
+      - key: DATABASE_URL
+        fromDatabase:
+          name: excel-ai-assistant-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        sync: false
+      - key: AI_ENABLED
+        value: "false"
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: MAX_UPLOAD_BYTES
+        value: "52428800"
+
+databases:
+  - name: excel-ai-assistant-db
+    databaseName: excel_ai_assistant
+    user: excel_ai_assistant
+    region: oregon
+    ipAllowList: []

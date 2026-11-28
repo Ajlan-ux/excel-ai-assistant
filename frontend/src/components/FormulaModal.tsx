@@ -1,0 +1,145 @@
+import { useEffect, useRef, useState } from "react";
+import { Copy, X } from "lucide-react";
+import api from "../services/api";
+
+type FormulaResult = {
+  formula: string;
+  explanation: string;
+  target_cell?: string;
+  valid: boolean;
+  error?: string | null;
+  preview_result?: unknown;
+  provider?: string;
+};
+
+function getError(error: unknown, fallback: string): string {
+  if (error && typeof error === "object" && "response" in error) {
+    const detail = (error as { response?: { data?: { detail?: string } } }).response?.data?.detail;
+    if (detail) return String(detail);
+  }
+  return fallback;
+}
+
+export default function FormulaModal({ open, onClose, workbookId, sheetName, selectedCell, onApply }: {
+  open: boolean;
+  onClose: () => void;
+  workbookId?: number;
+  sheetName?: string;
+  selectedCell?: string;
+  onApply: (formula: string, targetCell: string) => Promise<boolean>;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [description, setDescription] = useState("");
+  const [targetCell, setTargetCell] = useState("");
+  const [result, setResult] = useState<FormulaResult>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        "button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]",
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    dialogRef.current?.querySelector<HTMLElement>("button, input, select, textarea")?.focus();
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      previousFocus?.focus();
+    };
+  }, [open]);
+  if (!open) return null;
+
+  async function generate() {
+    setBusy(true);
+    setError("");
+    setResult(undefined);
+    setCopied(false);
+    try {
+      const response = await api.post<FormulaResult>("/api/ai/formula", {
+        description, workbook_id: workbookId, sheet_name: sheetName, selected_cell: selectedCell,
+      });
+      setResult(response.data);
+      setTargetCell(response.data.target_cell || selectedCell || "");
+    } catch (err) {
+      setError(getError(err, "Could not generate a formula."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyFormula() {
+    if (!result?.formula) return;
+    try {
+      await navigator.clipboard.writeText(result.formula);
+      setCopied(true);
+      setError("");
+    } catch {
+      setError("Clipboard access was denied. Select and copy the formula manually.");
+    }
+  }
+
+  async function applyFormula() {
+    if (!result?.valid || !result.formula || !/^[A-Z]{1,3}[1-9]\d*$/i.test(targetCell)) return;
+    setBusy(true);
+    setError("");
+    try {
+      const applied = await onApply(result.formula, targetCell.toUpperCase());
+      if (applied) onClose();
+    } catch (err) {
+      setError(getError(err, "Formula could not be applied."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={event => {
+      if (event.target === event.currentTarget) onClose();
+    }}><div ref={dialogRef} className="modal" role="dialog" aria-modal="true" aria-labelledby="formula-title">
+      <header><h3 id="formula-title">Formula assistant</h3><button type="button" aria-label="Close formula assistant" onClick={onClose}><X size={18} /></button></header>
+      <label>Describe the calculation<textarea value={description} onChange={event => setDescription(event.target.value)}
+        placeholder="For example: calculate the total sales in the Sales column" /></label>
+      <button className="primary" onClick={() => void generate()} disabled={busy || !description.trim()}>
+        {busy ? "Working..." : "Generate formula"}
+      </button>
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      {result && <div className="formula-result" aria-live="polite">
+        <strong>Formula preview</strong>
+        <code>{result.formula || "No formula generated"}</code>
+        <p>{result.explanation}</p>
+        {result.preview_result !== undefined && <p>Current calculated result: <strong>{String(result.preview_result)}</strong></p>}
+        {result.provider && <small>Generated by {result.provider}</small>}
+        {!result.valid && <p className="error-text">{result.error || "This formula is not valid for the active worksheet."}</p>}
+        <label>Target cell<input aria-label="Formula target cell" value={targetCell}
+          onChange={event => setTargetCell(event.target.value.toUpperCase())} placeholder="e.g. E2" /></label>
+        <div className="formula-actions">
+          <button onClick={() => void copyFormula()} disabled={!result.formula}>
+            <Copy size={15} /> {copied ? "Copied" : "Copy"}
+          </button>
+          <button className="primary" onClick={() => void applyFormula()}
+            disabled={busy || !result.valid || !/^[A-Z]{1,3}[1-9]\d*$/i.test(targetCell)}>
+            Apply formula to {targetCell || "cell"}…
+          </button>
+        </div>
+      </div>}
+    </div></div>
+  );
+}
